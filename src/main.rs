@@ -25,21 +25,20 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub fn main() -> Result<()> {
     unsafe {
-        let class_name = "RawInputWindow\0".encode_utf16().collect::<Vec<_>>();
         let h_instance = HINSTANCE::from(GetModuleHandleW(None)?);
 
-        let wnd_class = WNDCLASSW {
+        let class_name = pcw_str("RawInputWindow");
+
+        RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
             hInstance: h_instance,
-            lpszClassName: PCWSTR(class_name.as_ptr()),
+            lpszClassName: class_name,
             ..zeroed()
-        };
-
-        RegisterClassW(&wnd_class);
+        });
 
         let hwnd = CreateWindowExW(
             Default::default(),
-            PCWSTR(class_name.as_ptr()),
+            class_name,
             PCWSTR::null(),
             WS_OVERLAPPEDWINDOW,
             0,
@@ -50,15 +49,9 @@ pub fn main() -> Result<()> {
             None,
             Some(h_instance),
             Some(null_mut()),
-        );
+        )?;
 
-        let rid = RAWINPUTDEVICE {
-            usUsagePage: 0x0C,
-            usUsage: 0x01,
-            dwFlags: RIDEV_INPUTSINK,
-            hwndTarget: hwnd.clone()?,
-        };
-        RegisterRawInputDevices(&[rid], size_of::<RAWINPUTDEVICE>() as u32)?;
+        register_raw_input_devices(hwnd)?;
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, Some(HWND(null_mut())), 0, 0).into() {
@@ -70,24 +63,26 @@ pub fn main() -> Result<()> {
     }
 }
 
-extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
-    unsafe {
-        match msg {
-            WM_INPUT => {
-                if let Some(input) = get_raw_input(l_param) {
-                    if input.header.dwType == RIM_TYPEHID.0 {
-                        println!("RAWINPUT: Message = {:#04X}", input.data.keyboard.Message);
-                    }
-                }
-            }
-            WM_DESTROY => {
-                PostQuitMessage(0);
-            }
-            _ => {}
-        }
+fn pcw_str(s: &str) -> PCWSTR {
+    PCWSTR(
+        (s.to_string() + "\0")
+            .encode_utf16()
+            .collect::<Vec<_>>()
+            .as_ptr(),
+    )
+}
 
-        DefWindowProcW(hwnd, msg, w_param, l_param)
-    }
+fn register_raw_input_devices(handle: HWND) -> Result<()> {
+    let devices = [RAWINPUTDEVICE {
+        usUsagePage: 0x0C,
+        usUsage: 0x01,
+        dwFlags: RIDEV_INPUTSINK,
+        hwndTarget: handle,
+    }];
+
+    unsafe { RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32)? }
+
+    Ok(())
 }
 
 fn get_raw_input(l_param: LPARAM) -> Option<RAWINPUT> {
@@ -115,5 +110,25 @@ fn get_raw_input(l_param: LPARAM) -> Option<RAWINPUT> {
             return Some(*(buffer.as_ptr() as *const RAWINPUT));
         }
         None
+    }
+}
+
+extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_INPUT => {
+                if let Some(input) = get_raw_input(l_param) {
+                    if input.header.dwType == RIM_TYPEHID.0 {
+                        println!("RAWINPUT: Message = {:#04X}", input.data.keyboard.Message);
+                    }
+                }
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+            }
+            _ => {}
+        }
+
+        DefWindowProcW(hwnd, msg, w_param, l_param)
     }
 }
