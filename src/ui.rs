@@ -56,12 +56,17 @@ fn warn_message(text: &str) {
 }
 
 mod app_ui {
+    use crate::raw_input::handle_raw_input_event;
     use crate::ui::App;
-    use native_windows_gui::{bind_raw_event_handler, full_bind_event_handler, unbind_event_handler, unbind_raw_event_handler, EventHandler, Icon, Menu, MenuItem, MessageWindow, NativeUi, NwgError, RawEventHandler, TrayNotification};
+    use native_windows_gui::{
+        bind_raw_event_handler, full_bind_event_handler, unbind_event_handler, unbind_raw_event_handler, EventHandler, Icon, Menu, MenuItem,
+        MessageWindow, NativeUi, NwgError, RawEventHandler,
+        TrayNotification,
+    };
     use std::cell::RefCell;
     use std::ops::Deref;
     use std::rc::Rc;
-    use windows::Win32::UI::WindowsAndMessaging::WM_INPUT;
+    use windows::Win32::Foundation::HWND;
 
     pub struct AppUi {
         inner: Rc<App>,
@@ -137,9 +142,7 @@ mod app_ui {
             let app_rc = Rc::downgrade(&ui.inner);
             let raw_event_handler = move |handle, msg, w_param, l_param| {
                 if let Some(app) = app_rc.upgrade() {
-                    if msg == WM_INPUT {
-                        println!("Event handler received!");
-                    }
+                    handle_raw_input_event(HWND(handle as *mut _), msg, w_param, l_param);
                 }
                 None
             };
@@ -166,7 +169,7 @@ mod app_ui {
             }
         }
     }
-    
+
     impl Deref for AppUi {
         type Target = App;
 
