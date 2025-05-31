@@ -14,7 +14,6 @@ windows = { version = "0.61.1", features = [
 
 */
 
-use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::null_mut;
 use windows::core::*;
@@ -71,36 +70,14 @@ pub fn main() -> Result<()> {
     }
 }
 
-extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
     unsafe {
         match msg {
             WM_INPUT => {
-                let mut size: u32 = 0;
-                GetRawInputData(
-                    HRAWINPUT(lparam.0 as *mut c_void),
-                    RID_INPUT,
-                    None,
-                    &mut size,
-                    size_of::<RAWINPUTHEADER>() as u32,
-                );
-
-                let mut buf = vec![0u8; size as usize];
-                if GetRawInputData(
-                    HRAWINPUT(lparam.0 as *mut c_void),
-                    RID_INPUT,
-                    Some(buf.as_mut_ptr() as *mut _),
-                    &mut size,
-                    size_of::<RAWINPUTHEADER>() as u32,
-                ) != size
-                {
-                    return DefWindowProcW(hwnd, msg, wparam, lparam);
-                }
-
-                let raw = &*(buf.as_ptr() as *const RAWINPUT);
-
-                if raw.header.dwType == RIM_TYPEHID.0 {
-                    let kbd = raw.data.keyboard;
-                    println!("RAWINPUT: Message = {:#04X}", kbd.Message);
+                if let Some(input) = get_raw_input(l_param) {
+                    if input.header.dwType == RIM_TYPEHID.0 {
+                        println!("RAWINPUT: Message = {:#04X}", input.data.keyboard.Message);
+                    }
                 }
             }
             WM_DESTROY => {
@@ -108,6 +85,35 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             }
             _ => {}
         }
-        DefWindowProcW(hwnd, msg, wparam, lparam)
+
+        DefWindowProcW(hwnd, msg, w_param, l_param)
+    }
+}
+
+fn get_raw_input(l_param: LPARAM) -> Option<RAWINPUT> {
+    unsafe {
+        let mut buffer_size = 0u32;
+
+        GetRawInputData(
+            HRAWINPUT(l_param.0 as *mut _),
+            RID_INPUT,
+            None,
+            &mut buffer_size,
+            size_of::<RAWINPUTHEADER>() as u32,
+        );
+
+        let mut buffer = vec![0u8; buffer_size as usize];
+
+        if GetRawInputData(
+            HRAWINPUT(l_param.0 as *mut _),
+            RID_INPUT,
+            Some(buffer.as_mut_ptr() as *mut _),
+            &mut buffer_size,
+            size_of::<RAWINPUTHEADER>() as u32,
+        ) == buffer_size
+        {
+            return Some(*(buffer.as_ptr() as *const RAWINPUT));
+        }
+        None
     }
 }
