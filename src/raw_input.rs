@@ -14,63 +14,49 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETKEYBOARDSPEED, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_INPUT, WM_TIMER,
 };
 
-thread_local! {
-    static LAST_RAW_MESSAGE: RefCell<u32> = RefCell::new(Default::default());
-}
-
 const INIT_TIMER_ID: usize = 1;
 const REPEAT_TIMER_ID: usize = 2;
 
-pub fn handle_raw_input_event(hwnd: HWND, msg: u32, w_param: usize, l_param: isize) {
-    match msg {
-        WM_INPUT => {
-            if let Some(input) = get_raw_input(LPARAM(l_param)) {
-                if input.header.dwType == RIM_TYPEHID.0 {
-                    let raw_message = unsafe { input.data.keyboard.Message };
-                    if raw_message != 0x02 {
-                        process_message(raw_message, false);
-                        LAST_RAW_MESSAGE.replace(raw_message);
-                        start_init_timer(hwnd);
-                    } else {
-                        stop_timers(hwnd);
-                        process_message(LAST_RAW_MESSAGE.take(), true);
+#[derive(Default)]
+pub struct RwInputHandler {
+    last_message: RefCell<u32>,
+}
+
+impl RwInputHandler {
+    pub fn init(&self, hwnd: HWND) {
+        register_raw_input_devices(hwnd);
+    }
+
+    pub fn handle_event(&self, hwnd: HWND, msg: u32, w_param: usize, l_param: isize) {
+        match msg {
+            WM_INPUT => {
+                if let Some(input) = get_raw_input(LPARAM(l_param)) {
+                    if input.header.dwType == RIM_TYPEHID.0 {
+                        let raw_message = unsafe { input.data.keyboard.Message };
+                        if raw_message != 0x02 {
+                            process_raw_message(raw_message, false);
+                            let _ = &self.last_message.replace(raw_message);
+                            start_init_timer(hwnd);
+                        } else {
+                            stop_timers(hwnd);
+                            process_raw_message(self.last_message.take(), true);
+                        }
                     }
                 }
             }
-        }
-        WM_TIMER => match w_param {
-            INIT_TIMER_ID => start_repeat_timer(hwnd),
-            REPEAT_TIMER_ID => LAST_RAW_MESSAGE.with_borrow(|raw_message| {
-                process_message(*raw_message, false);
-            }),
+            WM_TIMER => match w_param {
+                INIT_TIMER_ID => start_repeat_timer(hwnd),
+                REPEAT_TIMER_ID => {
+                    process_raw_message(*self.last_message.borrow(), false);
+                }
+                _ => {}
+            },
             _ => {}
-        },
-        _ => {}
+        }
     }
 }
 
-fn start_init_timer(hwnd: HWND) {
-    let settings = get_keyboard_repeat_settings().unwrap();
-    unsafe {
-        SetTimer(Some(hwnd), INIT_TIMER_ID, settings.0, None);
-    }
-}
-
-fn start_repeat_timer(hwnd: HWND) {
-    let settings = get_keyboard_repeat_settings().unwrap();
-    unsafe {
-        SetTimer(Some(hwnd), REPEAT_TIMER_ID, settings.1, None);
-    }
-}
-
-fn stop_timers(hwnd: HWND) {
-    unsafe {
-        KillTimer(Some(hwnd), INIT_TIMER_ID).unwrap();
-        KillTimer(Some(hwnd), REPEAT_TIMER_ID).unwrap();
-    }
-}
-
-fn process_message(message: u32, is_up: bool) {
+fn process_raw_message(message: u32, is_up: bool) {
     match message {
         0x4102 => send_input(VK_RETURN, is_up),
         0x4202 => send_input(VK_UP, is_up),
@@ -85,37 +71,79 @@ fn process_message(message: u32, is_up: bool) {
     }
 }
 
-fn send_input(key: VIRTUAL_KEY, is_up: bool) {
-    let mut flags = KEYBD_EVENT_FLAGS::default();
-    if is_up {
-        flags |= KEYEVENTF_KEYUP;
+fn start_init_timer(hwnd: HWND) {
+    if let Some(delay) = get_keyboard_repeat_delay() {
+        unsafe {
+            SetTimer(Some(hwnd), INIT_TIMER_ID, delay, None);
+        }
     }
-
-    let input = INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: key,
-                dwFlags: flags,
-                ..Default::default()
-            },
-        },
-    };
-
-    unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
 }
 
-pub fn register_raw_input_devices(handle: HWND) -> windows::core::Result<()> {
+fn start_repeat_timer(hwnd: HWND) {
+    if let Some(interval) = get_keyboard_repeat_interval() {
+        unsafe {
+            SetTimer(Some(hwnd), REPEAT_TIMER_ID, interval, None);
+        }
+    }
+}
+
+fn stop_timers(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), INIT_TIMER_ID);
+        let _ = KillTimer(Some(hwnd), REPEAT_TIMER_ID);
+    }
+}
+
+fn get_keyboard_repeat_interval() -> Option<u32> {
+    unsafe {
+        let mut interval = 0u32;
+
+        if SystemParametersInfoW(
+            SPI_GETKEYBOARDSPEED,
+            0,
+            Some(&mut interval as *mut _ as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .is_ok()
+        {
+            Some(400u32.saturating_sub(interval * 12))
+        } else {
+            None
+        }
+    }
+}
+
+fn get_keyboard_repeat_delay() -> Option<u32> {
+    unsafe {
+        let mut delay = 0u32;
+
+        if SystemParametersInfoW(
+            SPI_GETKEYBOARDDELAY,
+            0,
+            Some(&mut delay as *mut _ as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .is_ok()
+        {
+            Some(250 + delay * 250)
+        } else {
+            None
+        }
+    }
+}
+
+fn register_raw_input_devices(hwnd: HWND) {
     let devices = [RAWINPUTDEVICE {
         usUsagePage: 0x0C,
         usUsage: 0x01,
         dwFlags: RIDEV_INPUTSINK,
-        hwndTarget: handle,
+        hwndTarget: hwnd,
     }];
 
-    unsafe { RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32)? }
-
-    Ok(())
+    unsafe {
+        RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32)
+            .expect("Failed to register raw input devices");
+    }
 }
 
 fn get_raw_input(l_param: LPARAM) -> Option<RAWINPUT> {
@@ -146,36 +174,22 @@ fn get_raw_input(l_param: LPARAM) -> Option<RAWINPUT> {
     }
 }
 
-/// Возвращает (delay_ms, repeat_interval_ms)
-/// - delay_ms: задержка перед началом повтора (в миллисекундах)
-/// - repeat_interval_ms: интервал между повторами (в миллисекундах)
-pub fn get_keyboard_repeat_settings() -> Option<(u32, u32)> {
-    unsafe {
-        let mut speed: u32 = 0;
-        let mut delay: u32 = 0;
-
-        let ok_speed = SystemParametersInfoW(
-            SPI_GETKEYBOARDSPEED,
-            0,
-            Some(&mut speed as *mut _ as *mut _),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-
-        let ok_delay = SystemParametersInfoW(
-            SPI_GETKEYBOARDDELAY,
-            0,
-            Some(&mut delay as *mut _ as *mut _),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-
-        if ok_speed.is_ok() && ok_delay.is_ok() {
-            // delay: 0 = 250ms, 1 = 500ms, 2 = 750ms, 3 = 1000ms
-            let delay_ms = 250 + delay * 250;
-            // speed: 0 = ~400ms, 31 = ~33ms (обратно пропорционально)
-            let repeat_interval_ms = 400u32.saturating_sub(speed * 12);
-            Some((delay_ms, repeat_interval_ms))
-        } else {
-            None
-        }
+fn send_input(key: VIRTUAL_KEY, is_up: bool) {
+    let mut flags = KEYBD_EVENT_FLAGS::default();
+    if is_up {
+        flags |= KEYEVENTF_KEYUP;
     }
+
+    let input = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+
+    unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
 }

@@ -1,13 +1,14 @@
-use crate::raw_input::register_raw_input_devices;
 use crate::util::check_app_running;
 use native_windows_gui::{
     dispatch_thread_events, message, stop_thread_dispatch, GlobalCursor, Menu, MenuItem, MessageButtons,
     MessageIcons, MessageParams, MessageWindow, NativeUi, TrayNotification,
 };
 use windows::Win32::Foundation::HWND;
+use crate::raw_input::RwInputHandler;
 
 #[derive(Default)]
 pub struct App {
+    raw_input_handler: RwInputHandler,
     window: MessageWindow,
     tray: TrayNotification,
     tray_menu: Menu,
@@ -17,7 +18,7 @@ pub struct App {
 impl App {
     fn on_app_init(&self) {
         let raw_hwnd = self.window.handle.hwnd().unwrap();
-        register_raw_input_devices(HWND(raw_hwnd as _)).unwrap();
+        self.raw_input_handler.init(HWND(raw_hwnd as _));
     }
 
     fn on_app_exit(&self) {
@@ -56,7 +57,6 @@ fn warn_message(text: &str) {
 }
 
 mod app_ui {
-    use crate::raw_input::handle_raw_input_event;
     use crate::ui::App;
     use native_windows_gui::{
         bind_raw_event_handler, full_bind_event_handler, unbind_event_handler, unbind_raw_event_handler, EventHandler, Icon, Menu, MenuItem,
@@ -69,7 +69,7 @@ mod app_ui {
     use windows::Win32::Foundation::HWND;
 
     pub struct AppUi {
-        inner: Rc<App>,
+        app: Rc<App>,
         event_handler: RefCell<Option<EventHandler>>,
         raw_event_handler: RefCell<Option<RawEventHandler>>,
     }
@@ -103,14 +103,14 @@ mod app_ui {
             /* Wrap-up */
 
             let ui = AppUi {
-                inner: Rc::new(app),
+                app: Rc::new(app),
                 event_handler: Default::default(),
                 raw_event_handler: Default::default(),
             };
 
             /* Events */
 
-            let app_rc = Rc::downgrade(&ui.inner);
+            let app_rc = Rc::downgrade(&ui.app);
             let handle_events = move |evt, _evt_data, handle| {
                 if let Some(app) = app_rc.upgrade() {
                     match evt {
@@ -139,10 +139,10 @@ mod app_ui {
 
             /* Raw event handler */
 
-            let app_rc = Rc::downgrade(&ui.inner);
+            let app_rc = Rc::downgrade(&ui.app);
             let raw_event_handler = move |handle, msg, w_param, l_param| {
                 if let Some(app) = app_rc.upgrade() {
-                    handle_raw_input_event(HWND(handle as *mut _), msg, w_param, l_param);
+                    app.raw_input_handler.handle_event(HWND(handle as *mut _), msg, w_param, l_param);
                 }
                 None
             };
@@ -174,7 +174,7 @@ mod app_ui {
         type Target = App;
 
         fn deref(&self) -> &App {
-            &self.inner
+            &self.app
         }
     }
 }
