@@ -1,3 +1,5 @@
+#![cfg_attr(not(feature = "console"), windows_subsystem = "windows")]
+
 use crate::res::RESOURCES;
 use crate::res_ids::IDS_APP_ALREADY_RUNNING;
 use crate::ui::App;
