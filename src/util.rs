@@ -1,4 +1,5 @@
 use std::ptr;
+use native_windows_gui::{message, MessageButtons, MessageIcons, MessageParams};
 use windows::core::PCSTR;
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::Storage::FileSystem::SYNCHRONIZE;
@@ -23,3 +24,13 @@ pub fn check_app_running() -> Result<(), String> {
         }
     }
 }
+
+pub fn warn_message(text: &str) {
+    message(&MessageParams {
+        title: "Remote control",
+        content: text,
+        buttons: MessageButtons::Ok,
+        icons: MessageIcons::Warning,
+    });
+}
+

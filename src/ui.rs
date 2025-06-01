@@ -1,10 +1,12 @@
-use crate::util::check_app_running;
-use native_windows_gui::{
-    dispatch_thread_events, message, stop_thread_dispatch, GlobalCursor, Menu, MenuItem, MessageButtons,
-    MessageIcons, MessageParams, MessageWindow, NativeUi, TrayNotification,
-};
-use windows::Win32::Foundation::HWND;
 use crate::raw_input::RwInputHandler;
+use native_windows_gui::{
+    bind_raw_event_handler, dispatch_thread_events, full_bind_event_handler, stop_thread_dispatch, unbind_event_handler, unbind_raw_event_handler, Event, EventHandler, GlobalCursor,
+    Icon, Menu, MenuItem, MessageWindow,
+    NativeUi, NwgError, RawEventHandler, TrayNotification,
+};
+use std::cell::RefCell;
+use std::rc::Rc;
+use windows::Win32::Foundation::HWND;
 
 #[derive(Default)]
 pub struct App {
@@ -16,9 +18,22 @@ pub struct App {
 }
 
 impl App {
+    pub(crate) fn run() {
+        let _ui = Self::build_ui(Self::default()).expect("Failed to build UI");
+        dispatch_thread_events();
+    }
+
+    fn hwnd(&self) -> HWND {
+        HWND(self.window.handle.hwnd().unwrap() as _)
+    }
+
     fn on_app_init(&self) {
-        let raw_hwnd = self.window.handle.hwnd().unwrap();
-        self.raw_input_handler.init(HWND(raw_hwnd as _));
+        self.raw_input_handler.init(self.hwnd());
+    }
+
+    fn on_raw_input(&self, msg: u32, w_param: usize, l_param: isize) {
+        self.raw_input_handler
+            .handle_event(self.hwnd(), msg, w_param, l_param);
     }
 
     fn on_app_exit(&self) {
@@ -31,150 +46,104 @@ impl App {
     }
 }
 
-pub(crate) fn run_main() -> Result<(), String> {
-    native_windows_gui::init().expect("Failed to init Native Windows GUI");
-
-    check_app_running().map_err(|e| {
-        warn_message("Application is already running");
-        e
-    })?;
-
-    /* do not remove `let _ui`! */
-    let _ui = App::build_ui(App::default()).expect("Failed to build UI");
-
-    dispatch_thread_events();
-
-    Ok(())
+pub struct AppUi {
+    app: Rc<App>,
+    event_handler: RefCell<Option<EventHandler>>,
+    raw_event_handler: RefCell<Option<RawEventHandler>>,
 }
 
-fn warn_message(text: &str) {
-    message(&MessageParams {
-        title: "Remote control",
-        content: text,
-        buttons: MessageButtons::Ok,
-        icons: MessageIcons::Warning,
-    });
-}
+impl NativeUi<AppUi> for App {
+    fn build_ui(mut app: App) -> Result<AppUi, NwgError> {
+        /* Controls */
 
-mod app_ui {
-    use crate::ui::App;
-    use native_windows_gui::{
-        bind_raw_event_handler, full_bind_event_handler, unbind_event_handler, unbind_raw_event_handler, EventHandler, Icon, Menu, MenuItem,
-        MessageWindow, NativeUi, NwgError, RawEventHandler,
-        TrayNotification,
-    };
-    use std::cell::RefCell;
-    use std::ops::Deref;
-    use std::rc::Rc;
-    use windows::Win32::Foundation::HWND;
+        MessageWindow::builder().build(&mut app.window)?;
 
-    pub struct AppUi {
-        app: Rc<App>,
-        event_handler: RefCell<Option<EventHandler>>,
-        raw_event_handler: RefCell<Option<RawEventHandler>>,
-    }
+        TrayNotification::builder()
+            .parent(&app.window)
+            .icon(Icon::from_file("res/app.ico", true).ok().as_ref())
+            // .icon(Some(&r_icon!(IDI_APP_ICON)))
+            // .tip(Some(rs!(IDS_KEEPING_AUDIO_DEVICE_AWAKE)))
+            .build(&mut app.tray)?;
 
-    impl NativeUi<AppUi> for App {
-        fn build_ui(mut app: App) -> Result<AppUi, NwgError> {
-            use native_windows_gui::Event as E;
+        Menu::builder()
+            .popup(true)
+            .parent(&app.window)
+            .build(&mut app.tray_menu)?;
 
-            /* Controls */
+        MenuItem::builder()
+            // .text(rs!(IDS_EXIT))
+            .text("Exit")
+            .parent(&app.tray_menu)
+            .build(&mut app.exit_menu_item)?;
 
-            MessageWindow::builder().build(&mut app.window)?;
+        /* Wrap-up */
 
-            TrayNotification::builder()
-                .parent(&app.window)
-                .icon(Icon::from_file("res/app.ico", true).ok().as_ref())
-                // .icon(Some(&r_icon!(IDI_APP_ICON)))
-                // .tip(Some(rs!(IDS_KEEPING_AUDIO_DEVICE_AWAKE)))
-                .build(&mut app.tray)?;
+        let ui = AppUi {
+            app: Rc::new(app),
+            event_handler: Default::default(),
+            raw_event_handler: Default::default(),
+        };
 
-            Menu::builder()
-                .popup(true)
-                .parent(&app.window)
-                .build(&mut app.tray_menu)?;
+        /* Events */
 
-            MenuItem::builder()
-                // .text(rs!(IDS_EXIT))
-                .text("Exit")
-                .parent(&app.tray_menu)
-                .build(&mut app.exit_menu_item)?;
-
-            /* Wrap-up */
-
-            let ui = AppUi {
-                app: Rc::new(app),
-                event_handler: Default::default(),
-                raw_event_handler: Default::default(),
-            };
-
-            /* Events */
-
-            let app_rc = Rc::downgrade(&ui.app);
-            let handle_events = move |evt, _evt_data, handle| {
-                if let Some(app) = app_rc.upgrade() {
-                    match evt {
-                        E::OnInit => {
-                            if &handle == &app.window {
-                                app.on_app_init();
-                            }
+        let app_ptr = Rc::downgrade(&ui.app);
+        let handle_events = move |evt, _evt_data, handle| {
+            if let Some(app) = app_ptr.upgrade() {
+                match evt {
+                    Event::OnInit => {
+                        if &handle == &app.window {
+                            app.on_app_init();
                         }
-                        E::OnContextMenu => {
-                            if &handle == &app.tray {
-                                app.on_show_menu();
-                            }
-                        }
-                        E::OnMenuItemSelected => {
-                            if &handle == &app.exit_menu_item {
-                                app.on_app_exit();
-                            }
-                        }
-                        _ => {}
                     }
+                    Event::OnContextMenu => {
+                        if &handle == &app.tray {
+                            app.on_show_menu();
+                        }
+                    }
+                    Event::OnMenuItemSelected => {
+                        if &handle == &app.exit_menu_item {
+                            app.on_app_exit();
+                        }
+                    }
+                    _ => {}
                 }
-            };
-
-            *ui.event_handler.borrow_mut() =
-                Some(full_bind_event_handler(&ui.window.handle, handle_events));
-
-            /* Raw event handler */
-
-            let app_rc = Rc::downgrade(&ui.app);
-            let raw_event_handler = move |handle, msg, w_param, l_param| {
-                if let Some(app) = app_rc.upgrade() {
-                    app.raw_input_handler.handle_event(HWND(handle as *mut _), msg, w_param, l_param);
-                }
-                None
-            };
-
-            *ui.raw_event_handler.borrow_mut() = Some(
-                bind_raw_event_handler(&ui.window.handle, 0x280471, raw_event_handler)
-                    .expect("Failed to bind raw event handler"),
-            );
-
-            Ok(ui)
-        }
-    }
-
-    impl Drop for AppUi {
-        fn drop(&mut self) {
-            let event_handler = self.event_handler.borrow();
-            if event_handler.is_some() {
-                unbind_event_handler(event_handler.as_ref().unwrap());
             }
+        };
 
-            let raw_event_handler = self.raw_event_handler.borrow();
-            if raw_event_handler.is_some() {
-                unbind_raw_event_handler(raw_event_handler.as_ref().unwrap()).unwrap();
+        *ui.event_handler.borrow_mut() = Some(full_bind_event_handler(
+            &ui.app.window.handle,
+            handle_events,
+        ));
+
+        /* Raw event handler */
+
+        let app_ptr = Rc::downgrade(&ui.app);
+        let raw_event_handler = move |_handle, msg, w_param, l_param| {
+            if let Some(app) = app_ptr.upgrade() {
+                app.on_raw_input(msg, w_param, l_param);
             }
-        }
+            None
+        };
+
+        *ui.raw_event_handler.borrow_mut() = Some(
+            bind_raw_event_handler(&ui.app.window.handle, 0x280471, raw_event_handler)
+                .expect("Failed to bind raw event handler"),
+        );
+
+        Ok(ui)
     }
+}
 
-    impl Deref for AppUi {
-        type Target = App;
+impl Drop for AppUi {
+    fn drop(&mut self) {
+        let event_handler = self.event_handler.borrow();
+        if event_handler.is_some() {
+            unbind_event_handler(event_handler.as_ref().unwrap());
+        }
 
-        fn deref(&self) -> &App {
-            &self.app
+        let raw_event_handler = self.raw_event_handler.borrow();
+        if raw_event_handler.is_some() {
+            unbind_raw_event_handler(raw_event_handler.as_ref().unwrap()).unwrap();
         }
     }
 }
