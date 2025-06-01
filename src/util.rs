@@ -1,5 +1,5 @@
-use std::ptr;
 use native_windows_gui::{message, MessageButtons, MessageIcons, MessageParams};
+use std::ptr;
 use windows::core::PCSTR;
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::Storage::FileSystem::SYNCHRONIZE;
@@ -33,4 +33,3 @@ pub fn warn_message(text: &str) {
         icons: MessageIcons::Warning,
     });
 }
-

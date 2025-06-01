@@ -1,7 +1,10 @@
 use crate::raw_input::RwInputHandler;
+use crate::res::RESOURCES;
+use crate::res_ids::{IDI_ICON_APP, IDS_APP_TITLE, IDS_EXIT};
+use crate::{r_icon, rs};
 use native_windows_gui::{
-    bind_raw_event_handler, dispatch_thread_events, full_bind_event_handler, stop_thread_dispatch, unbind_event_handler, unbind_raw_event_handler, Event, EventHandler, GlobalCursor,
-    Icon, Menu, MenuItem, MessageWindow,
+    bind_raw_event_handler, dispatch_thread_events, full_bind_event_handler, stop_thread_dispatch, unbind_event_handler, unbind_raw_event_handler, Event, EventHandler,
+    GlobalCursor, Menu, MenuItem, MessageWindow,
     NativeUi, NwgError, RawEventHandler, TrayNotification,
 };
 use std::cell::RefCell;
@@ -60,9 +63,8 @@ impl NativeUi<AppUi> for App {
 
         TrayNotification::builder()
             .parent(&app.window)
-            .icon(Icon::from_file("res/app.ico", true).ok().as_ref())
-            // .icon(Some(&r_icon!(IDI_APP_ICON)))
-            // .tip(Some(rs!(IDS_KEEPING_AUDIO_DEVICE_AWAKE)))
+            .icon(Some(&r_icon!(IDI_ICON_APP)))
+            .tip(Some(rs!(IDS_APP_TITLE)))
             .build(&mut app.tray)?;
 
         Menu::builder()
@@ -71,8 +73,7 @@ impl NativeUi<AppUi> for App {
             .build(&mut app.tray_menu)?;
 
         MenuItem::builder()
-            // .text(rs!(IDS_EXIT))
-            .text("Exit")
+            .text(rs!(IDS_EXIT))
             .parent(&app.tray_menu)
             .build(&mut app.exit_menu_item)?;
 

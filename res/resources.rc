@@ -1,0 +1,24 @@
+/* Besides rc compiler this file also used by `build.rs` to generate resource id constants.
+   only `IDI_` #defines are used for it. */
+
+#define RT_MANIFEST 24
+1 RT_MANIFEST "res/app.manifest"
+
+/* Icons */
+
+#define IDI_ICON_APP 1001
+
+IDI_ICON_APP ICON "res/app.ico"
+
+/* Strings */
+
+#define IDS_APP_TITLE 1001
+#define IDS_APP_ALREADY_RUNNING 1002
+#define IDS_EXIT 1003
+
+STRINGTABLE
+BEGIN
+    IDS_APP_TITLE "RemoteC"
+    IDS_APP_ALREADY_RUNNING "Application is already running"
+    IDS_EXIT "Exit"
+END
