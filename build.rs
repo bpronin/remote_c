@@ -11,10 +11,10 @@ fn main() {
         .manifest_required()
         .unwrap();
 
-    generate_resource_consts();
+    generate_resource_constants();
 }
 
-fn generate_resource_consts() {
+fn generate_resource_constants() {
     let in_path = Path::new(RESOURCES_FILE);
     let rc_file = File::open(in_path).expect(&format!("Can't open {RESOURCES_FILE} file"));
 
