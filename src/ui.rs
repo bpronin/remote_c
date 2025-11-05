@@ -51,7 +51,7 @@ impl App {
 
 pub struct AppUi {
     app: Rc<App>,
-    event_handler: RefCell<Option<EventHandler>>,
+    default_event_handler: RefCell<Option<EventHandler>>,
     raw_event_handler: RefCell<Option<RawEventHandler>>,
 }
 
@@ -59,7 +59,7 @@ impl NativeUi<AppUi> for App {
     fn build_ui(mut app: App) -> Result<AppUi, NwgError> {
         /* Controls */
 
-        MessageWindow::builder().build(&mut app.window)?;
+        MessageWindow::builder().build(&mut app.window)?; /* hidden main window */
 
         TrayNotification::builder()
             .parent(&app.window)
@@ -81,7 +81,7 @@ impl NativeUi<AppUi> for App {
 
         let ui = AppUi {
             app: Rc::new(app),
-            event_handler: Default::default(),
+            default_event_handler: Default::default(),
             raw_event_handler: Default::default(),
         };
 
@@ -111,12 +111,14 @@ impl NativeUi<AppUi> for App {
             }
         };
 
-        *ui.event_handler.borrow_mut() = Some(full_bind_event_handler(
+        /* Setup default event handler */
+
+        *ui.default_event_handler.borrow_mut() = Some(full_bind_event_handler(
             &ui.app.window.handle,
             handle_events,
         ));
 
-        /* Raw event handler */
+        /* Setup raw event handler */
 
         let app_ptr = Rc::downgrade(&ui.app);
         let raw_event_handler = move |_handle, msg, w_param, l_param| {
@@ -126,8 +128,9 @@ impl NativeUi<AppUi> for App {
             None
         };
 
+        const RAW_HANDLER_ID: usize = 0x280471; /* random number */
         *ui.raw_event_handler.borrow_mut() = Some(
-            bind_raw_event_handler(&ui.app.window.handle, 0x280471, raw_event_handler)
+            bind_raw_event_handler(&ui.app.window.handle, RAW_HANDLER_ID, raw_event_handler)
                 .expect("Failed to bind raw event handler"),
         );
 
@@ -137,14 +140,12 @@ impl NativeUi<AppUi> for App {
 
 impl Drop for AppUi {
     fn drop(&mut self) {
-        let event_handler = self.event_handler.borrow();
-        if event_handler.is_some() {
-            unbind_event_handler(event_handler.as_ref().unwrap());
+        if let Some(handler) = self.default_event_handler.borrow().as_ref() {
+            unbind_event_handler(handler);
         }
 
-        let raw_event_handler = self.raw_event_handler.borrow();
-        if raw_event_handler.is_some() {
-            unbind_raw_event_handler(raw_event_handler.as_ref().unwrap()).unwrap();
+        if let Some(handler) = self.raw_event_handler.borrow().as_ref() {
+            unbind_raw_event_handler(handler).unwrap();
         }
     }
 }
