@@ -1,58 +1,74 @@
-use std::cell::RefCell;
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY, VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PREV_TRACK,
     VK_RETURN, VK_RIGHT, VK_UP,
 };
 use windows::Win32::UI::Input::{
-    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
-    RIDEV_INPUTSINK, RID_INPUT, RIM_TYPEHID,
+    GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
+    RIDEV_INPUTSINK, RIM_TYPEHID, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    KillTimer, SetTimer, SystemParametersInfoW, SPI_GETKEYBOARDDELAY,
-    SPI_GETKEYBOARDSPEED, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_INPUT, WM_TIMER,
+    KillTimer, SPI_GETKEYBOARDDELAY, SPI_GETKEYBOARDSPEED, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SetTimer, SystemParametersInfoW, WM_INPUT, WM_TIMER,
 };
 
 const INIT_TIMER_ID: usize = 1;
 const REPEAT_TIMER_ID: usize = 2;
 
-#[derive(Default)]
-pub struct RwInputHandler {
-    last_message: RefCell<u32>,
+pub fn register_raw_input_devices(hwnd: HWND) {
+    let devices = [RAWINPUTDEVICE {
+        usUsagePage: 0x0C,
+        usUsage: 0x01,
+        dwFlags: RIDEV_INPUTSINK,
+        hwndTarget: hwnd,
+    }];
+
+    unsafe {
+        RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32)
+            .expect("Failed to register raw input devices");
+    }
 }
 
-impl RwInputHandler {
-    pub fn init(&self, hwnd: HWND) {
-        register_raw_input_devices(hwnd);
-    }
-
-    pub fn handle_event(&self, hwnd: HWND, msg: u32, w_param: usize, l_param: isize) {
-        match msg {
-            WM_INPUT => {
-                if let Some(input) = get_raw_input(LPARAM(l_param)) {
-                    if input.header.dwType == RIM_TYPEHID.0 {
-                        let raw_message = unsafe { input.data.keyboard.Message };
-                        if raw_message != 0x02 {
-                            process_raw_message(raw_message, false);
-                            let _ = &self.last_message.replace(raw_message);
-                            start_init_timer(hwnd);
-                        } else {
-                            stop_timers(hwnd);
-                            process_raw_message(self.last_message.take(), true);
-                        }
+pub fn handle_raw_input_message(
+    window: HWND,
+    msg: u32,
+    w_param: WPARAM,
+    l_param: LPARAM,
+    last_msg: &mut u32,
+) -> bool {
+    match msg {
+        WM_INPUT => {
+            if let Some(input) = get_raw_input(l_param) {
+                if input.header.dwType == RIM_TYPEHID.0 {
+                    let raw_message = unsafe { input.data.keyboard.Message };
+                    if raw_message != 0x02 {
+                        process_raw_message(raw_message, false);
+                        *last_msg = raw_message;
+                        start_init_timer(window);
+                    } else {
+                        stop_timers(window);
+                        process_raw_message(*last_msg, true);
                     }
                 }
             }
-            WM_TIMER => match w_param {
-                INIT_TIMER_ID => start_repeat_timer(hwnd),
-                REPEAT_TIMER_ID => {
-                    process_raw_message(*self.last_message.borrow(), false);
-                }
-                _ => {}
-            },
-            _ => {}
+
+            true
         }
+        WM_TIMER => match w_param.0 {
+            INIT_TIMER_ID => {
+                start_repeat_timer(window);
+
+                true
+            }
+            REPEAT_TIMER_ID => {
+                process_raw_message(*last_msg, false);
+
+                true
+            }
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -129,20 +145,6 @@ fn get_keyboard_repeat_delay() -> Option<u32> {
         } else {
             None
         }
-    }
-}
-
-fn register_raw_input_devices(hwnd: HWND) {
-    let devices = [RAWINPUTDEVICE {
-        usUsagePage: 0x0C,
-        usUsage: 0x01,
-        dwFlags: RIDEV_INPUTSINK,
-        hwndTarget: hwnd,
-    }];
-
-    unsafe {
-        RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32)
-            .expect("Failed to register raw input devices");
     }
 }
 

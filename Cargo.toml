@@ -21,7 +21,12 @@ windows = { version = "0.101.0", features = [
     "Win32_Security",
     "Win32_UI_Input_KeyboardAndMouse"
 ] }
-native-windows-gui = "1"
+safe_windows = { path = "../safe_windows", features = ["tray", "embed", "menu"] }
 
-[features]
-console = []
+# exe size optimization
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
